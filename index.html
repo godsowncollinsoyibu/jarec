@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarec: Job Application Records</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#0c0c0c;--soft:#555;--y:#ffd60a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#000;--ink:#fff;--soft:#bbb}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif}
+header{background:var(--y);color:#000;padding:24px max(16px,calc(50% - 480px))}
+h1{font-size:clamp(3.5rem,18vw,6rem);font-weight:900;line-height:.9;margin:0;letter-spacing:-.04em}
+h2{font-size:1.4rem;font-weight:900;margin:32px 0 10px}
+main{max-width:992px;margin:auto;padding:0 16px 48px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px}
+.stats b{display:block;font-size:2rem;font-weight:900;line-height:1.1}
+.stats div{border-top:4px solid #000;font-size:.85rem}
+.next{background:#000;color:#fff;border:3px solid var(--y);border-radius:10px;padding:14px;margin-bottom:8px}
+.next button{background:var(--y);color:#000;border-color:var(--y)}
+form,.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+label{display:grid;gap:4px;font-weight:600;font-size:.9rem;min-width:0}
+input,select,textarea,button,.file{font:inherit;color:var(--ink);background:var(--bg);border:2px solid var(--ink);border-radius:6px;padding:9px;width:100%;min-width:0}
+button,.file{cursor:pointer;font-weight:600}
+.primary{background:var(--y);color:#000;border-color:#000}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row>*{width:auto;flex:1}
+.board h3{border-bottom:6px solid var(--y);margin:0 0 10px}
+article{border:2px solid var(--ink);border-radius:8px;padding:12px;margin-bottom:10px;overflow-wrap:anywhere}
+article p{margin:4px 0}
+a{color:inherit}
+.soft{color:var(--soft)}
+:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useEffect } = React;
+const STATUSES = ["Applied", "Interview", "Offer", "Rejected"];
+const FOLLOW_UP_DAYS = 7;
+const day = (offset = 0) => new Date(Date.now() + offset * 864e5).toLocaleDateString("sv-SE");
+const daysSince = date => Math.round((new Date(day()) - new Date(date)) / 864e5);
+const blank = () => ({ company: "", role: "", applied: day(), interview: "", status: "Applied", link: "", notes: "" });
+const load = () => { try { return JSON.parse(localStorage.getItem("jarec-jobs")) || []; } catch { return []; } };
+const demo = () => [
+  { id: 1, company: "Sample Fintech", role: "Frontend Developer", applied: day(-10), status: "Applied" },
+  { id: 2, company: "Sample Agritech", role: "MERN Intern", applied: day(-14), interview: day(3), status: "Interview" },
+  { id: 3, company: "Sample Studio", role: "Junior Developer", applied: day(-20), status: "Rejected" }
+].map(j => ({ ...blank(), ...j }));
+const message = j => `Hello, I applied for the ${j.role} role at ${j.company} on ${j.applied}. I'm still very interested and would love to know if there is any update. Thank you.`;
+
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+}
+
+function addToCalendar(j) {
+  const date = j.interview.replace(/-/g, "");
+  const title = `Interview: ${j.role} at ${j.company}`.replace(/[\\;,]/g, "\\$&");
+  download("interview.ics", ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Jarec//EN", "BEGIN:VEVENT",
+    `UID:${j.id}@jarec`, `DTSTAMP:${date}T000000Z`, `DTSTART;VALUE=DATE:${date}`, `SUMMARY:${title}`,
+    "END:VEVENT", "END:VCALENDAR"].join("\r\n"), "text/calendar");
+}
+
+function App() {
+  const [jobs, setJobs] = useState(load);
+  const [form, setForm] = useState(blank);
+  const [editing, setEditing] = useState(null);
+  const [deleted, setDeleted] = useState(null);
+  const [search, setSearch] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => { try { localStorage.setItem("jarec-jobs", JSON.stringify(jobs)); } catch {} }, [jobs]);
+
+  const update = (id, changes) => setJobs(list => list.map(j => j.id === id ? { ...j, ...changes } : j));
+  const change = e => setForm({ ...form, [e.target.name]: e.target.value });
+  const reset = () => { setForm(blank()); setEditing(null); };
+
+  const due = jobs.filter(j => j.status === "Applied" && daysSince(j.followedUp || j.applied) >= FOLLOW_UP_DAYS);
+  const coming = jobs.filter(j => j.status === "Interview" && j.interview >= day()).sort((a, b) => a.interview.localeCompare(b.interview));
+  const rate = test => jobs.length ? Math.round(jobs.filter(test).length / jobs.length * 100) + "%" : "0%";
+  const found = jobs.filter(j => (j.company + " " + j.role).toLowerCase().includes(search.toLowerCase()));
+
+  function save(e) {
+    e.preventDefault();
+    if (editing) update(editing, form);
+    else setJobs([{ ...form, id: Date.now() }, ...jobs]);
+    reset();
+  }
+
+  async function followUp(j) {
+    try {
+      await navigator.clipboard.writeText(message(j));
+      setNotice(`Message for ${j.company} copied. Paste it into an email.`);
+      update(j.id, { followedUp: day() });
+    } catch { setNotice("Copy this message: " + message(j)); }
+  }
+
+  async function restore(e) {
+    try {
+      const data = JSON.parse(await e.target.files[0].text());
+      if (!Array.isArray(data) || !data.every(j => j.id && typeof j.company === "string" && typeof j.role === "string" && typeof j.applied === "string")) throw 0;
+      setJobs(data);
+      setNotice("Backup restored.");
+    } catch { setNotice("That file is not a Jarec backup."); }
+    e.target.value = "";
+  }
+
+  return (
+    <>
+      <header>
+        <h1>Jarec</h1>
+        <p>Know which application needs you today.</p>
+        <div className="stats">
+          <div><b>{jobs.length}</b>applications</div>
+          <div><b>{rate(j => j.status !== "Applied")}</b>heard back</div>
+          <div><b>{rate(j => j.interview || j.status === "Interview" || j.status === "Offer")}</b>reached interview</div>
+        </div>
+      </header>
+      <main>
+        <h2>Do next</h2>
+        {notice && <p role="status">{notice}</p>}
+        {coming.map(j => (
+          <div className="next" key={j.id}>
+            <b>Interview {daysSince(j.interview) === 0 ? "today" : `in ${-daysSince(j.interview)} day(s)`}</b>: {j.role}, {j.company}
+            <div className="row"><button onClick={() => addToCalendar(j)}>Add to calendar</button></div>
+          </div>
+        ))}
+        {due.map(j => (
+          <div className="next" key={j.id}>
+            <b>Follow up</b> with {j.company}. Quiet for {daysSince(j.followedUp || j.applied)} days.
+            <div className="row"><button onClick={() => followUp(j)}>Copy follow-up message</button></div>
+          </div>
+        ))}
+        {coming.length + due.length === 0 && <p className="soft">Nothing urgent. Add an application or keep applying.</p>}
+        {jobs.length === 0 && <button onClick={() => setJobs(demo())}>Show me with sample data</button>}
+
+        <h2>{editing ? "Edit application" : "Add application"}</h2>
+        <form onSubmit={save}>
+          <label>Company<input name="company" value={form.company} onChange={change} required /></label>
+          <label>Role<input name="role" value={form.role} onChange={change} required /></label>
+          <label>Date applied<input type="date" name="applied" value={form.applied} onChange={change} required /></label>
+          <label>Interview date<input type="date" name="interview" value={form.interview} onChange={change} /></label>
+          <label>Status<select name="status" value={form.status} onChange={change}>{STATUSES.map(s => <option key={s}>{s}</option>)}</select></label>
+          <label>Job link<input type="url" name="link" value={form.link} onChange={change} /></label>
+          <label>Notes<textarea name="notes" value={form.notes} onChange={change} /></label>
+          <button className="primary">{editing ? "Save changes" : "Add application"}</button>
+        </form>
+        {editing && <div className="row"><button onClick={reset}>Cancel editing</button></div>}
+
+        <h2>Your pipeline</h2>
+        <label>Search<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        {deleted && <p>Deleted {deleted.company}. <button style={{ width: "auto" }} onClick={() => { setJobs([deleted, ...jobs]); setDeleted(null); }}>Undo</button></p>}
+        <div className="board" style={{ marginTop: 16 }}>
+          {STATUSES.map(status => (
+            <section key={status}>
+              <h3>{status} ({found.filter(j => j.status === status).length})</h3>
+              {found.filter(j => j.status === status).map(j => (
+                <article key={j.id}>
+                  <strong>{j.role}</strong>
+                  <p>{j.company}</p>
+                  <p className="soft">Applied {j.applied}</p>
+                  {j.notes && <p>{j.notes}</p>}
+                  {/^https?:\/\//.test(j.link) && <p><a href={j.link} target="_blank" rel="noreferrer">View job post</a></p>}
+                  <select aria-label="Change status" value={j.status} onChange={e => update(j.id, { status: e.target.value })}>
+                    {STATUSES.map(s => <option key={s}>{s}</option>)}
+                  </select>
+                  <div className="row">
+                    <button onClick={() => { setForm({ ...blank(), ...j }); setEditing(j.id); window.scrollTo(0, 0); }}>Edit</button>
+                    <button onClick={() => { setJobs(jobs.filter(x => x.id !== j.id)); setDeleted(j); if (editing === j.id) reset(); }}>Delete</button>
+                  </div>
+                </article>
+              ))}
+            </section>
+          ))}
+        </div>
+
+        <h2>Backup</h2>
+        <div className="row">
+          <button onClick={() => download("jarec-backup.json", JSON.stringify(jobs), "application/json")}>Download backup</button>
+          <label className="file">Restore backup (replaces current records)<input type="file" accept=".json" onChange={restore} /></label>
+        </div>
+      </main>
+    </>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
